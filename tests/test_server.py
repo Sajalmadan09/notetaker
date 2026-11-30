@@ -86,7 +86,8 @@ def test_languages_include_hindi():
 def test_ui_served():
     with urllib.request.urlopen(BASE + "/", timeout=10) as r:
         assert r.status == 200
-        assert "/app/" in r.url and "Kiroku" in r.read().decode()
+        # Without the speech models, / goes to the setup page first.
+        assert ("/app/" if setup.weights_present() else "/setup.html") in r.url and "Kiroku" in r.read().decode()
 
 
 def test_wrong_sample_rate_rejected():
@@ -316,7 +317,8 @@ def test_engine_without_weights_is_refused_up_front(monkeypatch):
             urllib.request.urlopen(req, timeout=10)
             raise AssertionError("expected 400")
         except urllib.error.HTTPError as e:
-            assert e.code == 400 and words in json.loads(e.read())["detail"]
+            detail = json.loads(e.read())["detail"]  # builds without torch refuse both engines up front
+            assert e.code == 400 and (words in detail or "doesn't include" in detail)
 
 
 def test_partial_flex_download_is_not_installed(tmp_path, monkeypatch):
