@@ -1,52 +1,95 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="popup.css"></head>
 <body>
-<header><span class="logo"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/></svg></span>
-  <b>Kiroku</b><span id="pill" class="pill">idle</span></header>
-<div id="banner" class="banner" hidden></div>
+<header>
+  <span class="seal">記</span><b>Kiroku</b>
+  <span id="pill" class="pill">Ready</span>
+  <button id="gear" class="icon" title="Settings" aria-label="Settings">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+  </button>
+</header>
 
-<section id="rec" hidden>
-  <div id="timer" class="timer">0:00</div>
-  <div id="rtitle" class="muted"></div>
-  <div id="levels" class="muted" style="font-family:ui-monospace,monospace;font-size:12px;margin:4px 0"></div>
-  <div id="live" class="live"></div>
-  <button id="stop" class="btn danger">Stop &amp; transcribe</button>
-</section>
-<section id="proc" hidden>
-  <div class="muted" id="stage">Working…</div><div class="bar"><i id="pbar"></i></div>
-  <div class="muted small">Speaker separation + transcription run locally. You'll get a notification.</div>
-</section>
-<section id="idle">
-  <button id="start" class="btn primary">● Record this tab</button>
-  <div id="atitle" class="muted small center"></div>
-  <div class="row">
-    <button id="instant" class="btn">⚡ Instant meeting</button>
-    <button id="dash" class="btn">Recordings</button>
+<main id="home">
+  <div id="banner" class="banner" hidden></div>
+
+  <!-- On a Meet tab, not recording -->
+  <section id="meetIdle" class="card" hidden>
+    <div class="kicker">In this meeting</div>
+    <div id="mtitle" class="title"></div>
+    <button id="start" class="btn big">● Record this meeting</button>
+    <div id="mhint" class="hint"></div>
+  </section>
+
+  <!-- Anywhere else, not recording -->
+  <section id="otherIdle" class="card" hidden>
+    <div class="kicker">No meeting open</div>
+    <div class="title">Start or join a Google Meet</div>
+    <button id="instant" class="btn big">New meeting</button>
+    <div class="join"><input id="link" placeholder="Paste a Meet link"><button id="join" class="btn">Join</button></div>
+    <div class="hint">Kiroku offers to record as soon as you're in the call.</div>
+  </section>
+
+  <!-- Recording -->
+  <section id="rec" class="card rec" hidden>
+    <div class="kicker red">● Recording</div>
+    <div id="timer" class="timer">0:00</div>
+    <div id="rtitle" class="title center"></div>
+    <div class="meters">
+      <div class="meter"><span>You</span><div class="lvl"><i id="lvlMic"></i></div></div>
+      <div class="meter"><span>Meeting</span><div class="lvl"><i id="lvlTab"></i></div></div>
+    </div>
+    <div id="micname" class="hint center"></div>
+    <div id="live" class="live" hidden></div>
+    <button id="stop" class="btn big ink">Stop and write notes</button>
+  </section>
+
+  <!-- Writing notes -->
+  <section id="proc" class="card" hidden>
+    <div class="kicker">Writing your notes</div>
+    <div id="stage" class="title">Working…</div>
+    <div class="bar"><i id="pbar"></i></div>
+    <button id="opennotes" class="btn">Open notes</button>
+    <div class="hint">It's already in your Library. You'll get a notification when it's ready.</div>
+  </section>
+
+  <section id="upWrap" class="list" hidden>
+    <div class="label">Up next <button id="refresh" class="link">refresh</button></div>
+    <div id="up"></div>
+  </section>
+
+  <footer><button id="dash" class="link">Open Kiroku Library →</button></footer>
+</main>
+
+<main id="settings" hidden>
+  <div class="sethead"><button id="back" class="icon" aria-label="Back">←</button><b>Settings</b><span id="saved" class="hint"></span></div>
+
+  <div class="group">
+    <div class="label">Recording</div>
+    <label class="sw"><span><b>Record meetings automatically</b><small>A 5-second countdown appears when you join, so you can cancel.</small></span><input type="checkbox" id="autorec"></label>
+    <label class="sw"><span><b>Include my voice</b><small>Records your microphone along with the meeting. <button id="grant" class="link">Allow microphone</button></small></span><input type="checkbox" id="mic"></label>
+    <label class="sw"><span><b>Remind me to record</b><small>Only when automatic recording is off.</small></span><input type="checkbox" id="suggest"></label>
   </div>
-  <div class="row"><input id="link" placeholder="Paste a Meet link to join…"><button id="join" class="btn">Join</button></div>
-</section>
 
-<section>
-  <div class="label">Upcoming <button id="refresh" class="link">refresh</button></div>
-  <div id="up" class="muted small">Add your calendar link in Settings to see meetings here.</div>
-</section>
-
-<details id="set"><summary>Settings</summary>
-  <label>Kiroku app address<input id="server"></label>
-  <div class="row2">
-    <label>Language<select id="lang"><option value="hi">Hindi</option><option value="en">English</option><option value="auto">Auto-detect</option>
-      <option value="bn">Bengali</option><option value="ta">Tamil</option><option value="te">Telugu</option><option value="mr">Marathi</option>
-      <option value="gu">Gujarati</option><option value="kn">Kannada</option><option value="ml">Malayalam</option><option value="pa">Punjabi</option><option value="ur">Urdu</option></select></label>
-    <label>Script<select id="mode"><option value="">App default</option><option value="mixed">Mixed (Hindi + English words)</option><option value="native">Native only</option></select></label>
+  <div class="group">
+    <div class="label">Language</div>
+    <div class="two">
+      <label class="field">Spoken language<select id="lang"><option value="hi">Hindi</option><option value="en">English</option><option value="auto">Detect automatically</option>
+        <option value="bn">Bengali</option><option value="ta">Tamil</option><option value="te">Telugu</option><option value="mr">Marathi</option>
+        <option value="gu">Gujarati</option><option value="kn">Kannada</option><option value="ml">Malayalam</option><option value="pa">Punjabi</option><option value="ur">Urdu</option></select></label>
+      <label class="field">English words<select id="mode"><option value="">App default</option><option value="mixed">Keep in English</option><option value="native">Native script</option></select></label>
+    </div>
   </div>
-  <label class="chk"><input type="checkbox" id="mic"> Include my microphone <button id="grant" class="link">allow mic</button></label>
-  <label class="chk"><input type="checkbox" id="autorec"> Record meetings automatically when I join (5 s countdown to cancel)</label>
-  <label class="chk"><input type="checkbox" id="suggest"> Remind me to record when I join a Meet</label>
-  <label class="chk"><input type="checkbox" id="auto"> Auto-record scheduled Meets <span class="muted small">(needs the Meet tab open; see README)</span></label>
-  <label>Calendar secret iCal address
-    <input id="ics" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"></label>
-  <div class="muted small">Google Calendar → Settings → your calendar → <i>Integrate calendar</i> → <i>Secret address in iCal format</i>. Stays in this browser; never sent anywhere except Google.</div>
-  <button id="save" class="btn">Save</button> <span id="saved" class="muted small"></span>
-</details>
+
+  <div class="group">
+    <div class="label">Calendar</div>
+    <label class="field">Google Calendar secret iCal address<input id="ics" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"></label>
+    <small class="hint">Google Calendar → Settings → your calendar → Integrate calendar → Secret address in iCal format. It stays in this browser.</small>
+  </div>
+
+  <details class="group"><summary class="label">Advanced</summary>
+    <label class="field">Kiroku app address<input id="server"></label>
+    <label class="sw"><span><b>Start scheduled Meets on their own</b><small>Uses the calendar; the Meet tab must already be open.</small></span><input type="checkbox" id="auto"></label>
+  </details>
+</main>
 <script src="popup.js"></script>
 </body></html>

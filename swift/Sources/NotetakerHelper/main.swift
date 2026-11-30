@@ -539,6 +539,7 @@ final class FloatButtonView: NSView {
     }
     override func mouseUp(with event: NSEvent) {
         if moved {
+            if let win = window { keepOnScreen(win) }
             UserDefaults.standard.set(Double(window?.frame.origin.x ?? 0), forKey: "floatX")
             UserDefaults.standard.set(Double(window?.frame.origin.y ?? 0), forKey: "floatY")
         } else {
@@ -649,12 +650,26 @@ floatView.onClick = {
         finalizeDictation()
     }
 }
+// Keep the floating face fully inside the visible area (never behind the Dock or menu bar).
+func keepOnScreen(_ win: NSWindow) {
+    let f = win.frame
+    let screen = NSScreen.screens.first { $0.visibleFrame.intersects(f) } ?? NSScreen.main
+    guard let v = screen?.visibleFrame else { return }
+    let o = NSPoint(x: min(max(f.minX, v.minX + 8), v.maxX - f.width - 8),
+                    y: min(max(f.minY, v.minY + 8), v.maxY - f.height - 8))
+    if o != f.origin { win.setFrameOrigin(o) }
+}
 let floatX = UserDefaults.standard.object(forKey: "floatX") as? Double
     ?? Double((NSScreen.main?.visibleFrame.maxX ?? 1200) - 90)
 let floatY = UserDefaults.standard.object(forKey: "floatY") as? Double
     ?? Double((NSScreen.main?.visibleFrame.minY ?? 0) + 120)
 floatPanel.setFrameOrigin(NSPoint(x: floatX, y: floatY))
+keepOnScreen(floatPanel)
 floatPanel.orderFrontRegardless()
+// Displays come and go (lid closed, monitor unplugged, Dock resized): pull the face back into view.
+NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+    keepOnScreen(floatPanel)
+}
 
 // Dictation state machine: idle -> holding -> (latched | processing) -> idle.
 var dictationState = "idle"

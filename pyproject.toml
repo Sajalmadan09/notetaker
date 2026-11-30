@@ -1,6 +1,6 @@
 [project]
 name = "on-desktop-notetaker"
-version = "0.5.0"
+version = "0.5.2"
 license = "MIT"
 requires-python = ">=3.10,<3.13"
 dependencies = [
