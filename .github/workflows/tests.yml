@@ -13,8 +13,8 @@ jobs:
     runs-on: macos-latest  # Apple silicon, like the app
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0  # no floating major tag; Dependabot can bump it
       - name: Python tests (model-dependent ones skip without downloaded weights)
         run: uv run pytest -q
       - name: Extension
