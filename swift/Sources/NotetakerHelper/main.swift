@@ -102,7 +102,8 @@ func insertAndVerify(_ text: String) -> (path: String, verdict: String) {
     }
     let verdict = verified ? "verified_before_after" : (ok ? "unverified" : "failed")
     trace(["text": text, "lang": lang, "insert_path": path, "verdict": verdict,
-           "before_len": before?.count ?? -1, "after_len": after?.count ?? -1])
+           "before_len": before?.count ?? -1, "after_len": after?.count ?? -1,
+           "ax_trusted": AXIsProcessTrusted(), "focused_element": focusedElement() != nil])
     return (path, verdict)
 }
 
@@ -735,6 +736,7 @@ if args.contains("--press") {
 if !axTrusted() {
     print("Accessibility not trusted; run --check for instructions. Hotkey registered but insertion will fail safely.")
 }
+trace(["event": "helper_start", "ax_trusted": AXIsProcessTrusted(), "bundle": Bundle.main.bundlePath])
 if !args.contains("--check") && !args.contains("--selftest") {
     let micSema = DispatchSemaphore(value: 0)
     AVCaptureDevice.requestAccess(for: .audio) { granted in
