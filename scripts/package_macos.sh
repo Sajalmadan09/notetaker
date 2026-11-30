@@ -45,7 +45,8 @@ done
 # A stable signing identity keeps macOS permissions (Accessibility, Microphone) across rebuilds;
 # ad-hoc ("-") gets a new identity every build, so TCC re-prompts each time.
 ID="${NOTETAKER_SIGN_ID:-Kiroku Local Signing}"
-security find-identity -v -p codesigning | grep -q "$ID" || { echo "no '$ID' identity; falling back to ad-hoc"; ID="-"; }
+# A self-signed (untrusted) identity is fine: macOS ties permissions to identifier + leaf certificate.
+security find-identity -p codesigning | grep -q "$ID" || { echo "no '$ID' identity; falling back to ad-hoc"; ID="-"; }
 codesign --force --sign "$ID" --identifier com.kiroku.helper dist/Kiroku.app/Contents/Frameworks/NotetakerHelper
 codesign --force --deep --sign "$ID" --identifier com.kiroku.app dist/Kiroku.app
 echo "built: dist/Kiroku.app (signed: $ID; Gatekeeper: right-click > Open first time)"

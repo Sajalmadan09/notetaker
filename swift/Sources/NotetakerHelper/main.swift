@@ -305,18 +305,20 @@ func postHistory(wav: Data, text: String, verdict: String, insertPath: String, a
     _ = sema.wait(timeout: .now() + 15)
 }
 
-func dictateOnce(recorder: Recorder) {
+/// Returns a short message for the pill when the user needs to know something.
+@discardableResult
+func dictateOnce(recorder: Recorder) -> String? {
     // The pill never takes focus, so the frontmost app is still where the text will go.
     let targetApp = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
     let samples = recorder.stop()
     guard samples.count >= 8000 else {
         trace(["event": "too_short", "samples": samples.count])
-        return
+        return nil
     }
     let rms = (samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
     guard rms >= 0.004 else {
         trace(["event": "silence_skipped", "samples": samples.count, "rms": rms])
-        return
+        return nil
     }
     let wav = wavData(samples)
     let t0 = Date()
@@ -325,11 +327,7 @@ func dictateOnce(recorder: Recorder) {
     let text = texts.joined(separator: " ")
     guard !text.isEmpty else {
         trace(["event": "asr_empty", "samples": samples.count, "chunks": chunks.count])
-        DispatchQueue.main.async {
-            pillUpdate("no speech recognized")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { pillUpdate(nil) }
-        }
-        return
+        return "No speech recognized"
     }
     let asrMs = Int(Date().timeIntervalSince(t0) * 1000)
     let (final, cleanupMs) = cleanup(text, app: targetApp)
@@ -338,6 +336,14 @@ func dictateOnce(recorder: Recorder) {
            "insert_path": path, "verdict": verdict, "text": final, "raw": text])
     postHistory(wav: wav, text: final, verdict: verdict, insertPath: path, asrMs: asrMs,
                 raw: text, app: targetApp, cleanupMs: cleanupMs)
+    // Typing couldn't be confirmed (some apps hide their text from Accessibility, or Kiroku isn't
+    // allowed yet): leave the text on the clipboard so it's never lost, and say so.
+    guard verdict != "verified_before_after" else { return nil }
+    let pb = NSPasteboard.general
+    pb.clearContents()
+    pb.setString(final, forType: .string)
+    return AXIsProcessTrusted() ? "Copied — press ⌘V if it didn't appear"
+                                : "Copied — press ⌘V · allow Accessibility so Kiroku can type for you"
 }
 
 // MARK: - Modes
@@ -472,30 +478,50 @@ Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { _ in
     pillView.needsDisplay = true
 }
 
-// Persistent floating button: click = latch start, click again = stop + insert.
-// Draggable; position persisted. Non-activating so clicks never steal focus.
+// Persistent floating button: an original chibi mascot. Click = latch start, click again =
+// stop + insert. 28 px idle, springs to 44 px on hover with manga speed lines. Draggable;
+// position persisted. Non-activating so clicks never steal focus from the text field.
 final class FloatButtonView: NSView {
     var state = "idle" { didSet { needsDisplay = true } }
     var onClick: (() -> Void)?
     private var dragOrigin: NSPoint?
     private var moved = false
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) {
-        dragOrigin = event.locationInWindow
-        moved = false
+    private var size: CGFloat = 28, target: CGFloat = 28, velocity: CGFloat = 0
+    private var burst: CGFloat = 0      // speed-line burst, 1 -> 0 after hover starts
+    private var blink: CGFloat = 0      // 1 = eyes closed
+    private var tick = 0
+    static let idleSize: CGFloat = 28, hoverSize: CGFloat = 44
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+        Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.step() }
     }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func mouseEntered(with event: NSEvent) { target = Self.hoverSize; burst = 1; toolTip = "Click to dictate" }
+    override func mouseExited(with event: NSEvent) { target = Self.idleSize }
+
+    private func step() {
+        // Spring toward the target size: a little overshoot reads as a "pop".
+        let force = (target - size) * 0.22
+        velocity = (velocity + force) * 0.72
+        size += velocity
+        burst = max(0, burst - 0.035)
+        tick += 1
+        if state == "idle" { blink = (tick % 240) < 7 ? 1 : 0 } else { blink = 0 }
+        if abs(velocity) > 0.01 || burst > 0 || state != "idle" || tick % 240 < 8 { needsDisplay = true }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { dragOrigin = event.locationInWindow; moved = false }
     override func mouseDragged(with event: NSEvent) {
         guard let win = window, let start = dragOrigin else { return }
         let cur = event.locationInWindow
-        let dx = cur.x - start.x
-        let dy = cur.y - start.y
+        let dx = cur.x - start.x, dy = cur.y - start.y
         if abs(dx) > 3 || abs(dy) > 3 { moved = true }
-        if moved {
-            var o = win.frame.origin
-            o.x += dx
-            o.y += dy
-            win.setFrameOrigin(o)
-        }
+        if moved { var o = win.frame.origin; o.x += dx; o.y += dy; win.setFrameOrigin(o) }
     }
     override func mouseUp(with event: NSEvent) {
         if moved {
@@ -506,22 +532,81 @@ final class FloatButtonView: NSView {
         }
         dragOrigin = nil
     }
+
     override func draw(_ dirtyRect: NSRect) {
-        let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2))
-        let color: NSColor = state == "idle" ? NSColor.black.withAlphaComponent(0.78)
-            : (state == "processing" ? .systemOrange : .systemRed)
-        color.setFill()
-        circle.fill()
-        let glyph = state == "idle" ? "🎙" : (state == "processing" ? "⏳" : "⏹")
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 24)]
-        let size = (glyph as NSString).size(withAttributes: attrs)
-        (glyph as NSString).draw(at: NSPoint(x: (bounds.width - size.width) / 2,
-                                            y: (bounds.height - size.height) / 2),
-                                 withAttributes: attrs)
+        let ink = NSColor(calibratedRed: 0.10, green: 0.09, blue: 0.08, alpha: 1)
+        let paper = NSColor(calibratedRed: 0.98, green: 0.97, blue: 0.94, alpha: 1)
+        let red = NSColor(calibratedRed: 0.82, green: 0.23, blue: 0.16, alpha: 1)
+        let c = NSPoint(x: bounds.midX, y: bounds.midY)
+        let r = size / 2
+        let listening = state == "latched" || state == "holding" || state == "listening"
+        let processing = state == "processing"
+
+        // Manga speed lines: a burst on hover, a steady ring while listening.
+        let lineAlpha = listening ? 0.55 : burst
+        if lineAlpha > 0.01 {
+            ink.withAlphaComponent(lineAlpha).setStroke()
+            for i in 0..<16 {
+                let a = CGFloat(i) / 16 * .pi * 2 + (listening ? CGFloat(tick) * 0.01 : 0)
+                let inner = r + 3, outer = r + 3 + (i % 2 == 0 ? 7 : 4) * (listening ? 1 : burst)
+                let path = NSBezierPath()
+                path.move(to: NSPoint(x: c.x + cos(a) * inner, y: c.y + sin(a) * inner))
+                path.line(to: NSPoint(x: c.x + cos(a) * outer, y: c.y + sin(a) * outer))
+                path.lineWidth = 1.4
+                path.stroke()
+            }
+        }
+        // Face with ink outline and a hard offset shadow (manga panel style).
+        let face = NSRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
+        ink.setFill(); NSBezierPath(ovalIn: face.offsetBy(dx: 1.5, dy: -1.5)).fill()
+        (listening ? NSColor(calibratedRed: 1, green: 0.93, blue: 0.9, alpha: 1) : paper).setFill()
+        let faceP = NSBezierPath(ovalIn: face); faceP.fill()
+        ink.setStroke(); faceP.lineWidth = max(1.5, r * 0.09); faceP.stroke()
+        // Red hanko headband.
+        red.setFill()
+        let band = NSBezierPath(rect: NSRect(x: c.x - r * 0.95, y: c.y + r * 0.42, width: r * 1.9, height: r * 0.2))
+        NSGraphicsContext.saveGraphicsState(); faceP.addClip(); band.fill(); NSGraphicsContext.restoreGraphicsState()
+        // Eyes.
+        ink.setFill(); ink.setStroke()
+        let ey = c.y + r * 0.08, ex = r * 0.36, es = max(1.6, r * 0.16)
+        for sx in [-1.0, 1.0] as [CGFloat] {
+            let ec = NSPoint(x: c.x + sx * ex, y: ey)
+            if processing || blink > 0.5 {
+                let l = NSBezierPath(); l.move(to: NSPoint(x: ec.x - es, y: ec.y)); l.line(to: NSPoint(x: ec.x + es, y: ec.y))
+                l.lineWidth = max(1.2, r * 0.08); l.stroke()
+            } else {
+                NSBezierPath(ovalIn: NSRect(x: ec.x - es / 2, y: ec.y - es * 0.6, width: es, height: es * 1.2)).fill()
+                paper.setFill()
+                NSBezierPath(ovalIn: NSRect(x: ec.x - es * 0.1, y: ec.y, width: es * 0.35, height: es * 0.35)).fill()
+                ink.setFill()
+            }
+        }
+        // Blush.
+        NSColor(calibratedRed: 0.95, green: 0.55, blue: 0.55, alpha: 0.55).setFill()
+        for sx in [-1.0, 1.0] as [CGFloat] {
+            NSBezierPath(ovalIn: NSRect(x: c.x + sx * r * 0.58 - r * 0.14, y: c.y - r * 0.2, width: r * 0.28, height: r * 0.14)).fill()
+        }
+        // Mouth: smile idle, opens with your voice while listening, small "o" while processing.
+        let my = c.y - r * 0.3
+        if listening {
+            let open = max(0.12, min(1, CGFloat(Recorder.level) * 14)) * r * 0.32
+            ink.setFill()
+            NSBezierPath(ovalIn: NSRect(x: c.x - r * 0.16, y: my - open / 2, width: r * 0.32, height: max(2, open))).fill()
+        } else if processing {
+            NSBezierPath(ovalIn: NSRect(x: c.x - r * 0.07, y: my - r * 0.06, width: r * 0.14, height: r * 0.12)).stroke()
+            // Sweat drop.
+            NSColor(calibratedRed: 0.45, green: 0.7, blue: 0.95, alpha: 1).setFill()
+            NSBezierPath(ovalIn: NSRect(x: c.x + r * 0.62, y: c.y + r * 0.1, width: r * 0.2, height: r * 0.28)).fill()
+        } else {
+            let smile = NSBezierPath()
+            smile.appendArc(withCenter: NSPoint(x: c.x, y: my + r * 0.08), radius: r * 0.16, startAngle: 200, endAngle: 340)
+            smile.lineWidth = max(1.2, r * 0.07); smile.stroke()
+        }
     }
 }
 
-let floatView = FloatButtonView(frame: NSRect(x: 0, y: 0, width: 56, height: 56))
+// Fixed 64 pt panel so the button can grow on hover without moving.
+let floatView = FloatButtonView(frame: NSRect(x: 0, y: 0, width: 64, height: 64))
 let floatPanel: NSPanel = {
     let p = NSPanel(contentRect: floatView.frame, styleMask: [.borderless, .nonactivatingPanel],
                     backing: .buffered, defer: false)
@@ -530,7 +615,7 @@ let floatPanel: NSPanel = {
     p.hidesOnDeactivate = false
     p.backgroundColor = .clear
     p.isOpaque = false
-    p.hasShadow = true
+    p.hasShadow = false  // the mascot draws its own ink shadow
     p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     p.contentView = floatView
     p.ignoresMouseEvents = false
@@ -567,12 +652,17 @@ func finalizeDictation() {
     pillUpdate("transcribing…", processing: true)
     floatView.state = "processing"
     DispatchQueue.global().async {
-        dictateOnce(recorder: recorder)
+        let notice = dictateOnce(recorder: recorder)
         DispatchQueue.main.async {
             dictationState = "idle"
             setStatus("🎙")
-            pillUpdate(nil)
             floatView.state = "idle"
+            if let notice {
+                pillUpdate(notice)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if dictationState == "idle" { pillUpdate(nil) } }
+            } else {
+                pillUpdate(nil)
+            }
         }
     }
 }
