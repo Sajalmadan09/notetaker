@@ -370,3 +370,46 @@ def test_native_meeting_flow(monkeypatch, tmp_path):
     _, rec = get(f"/api/history/{mid}")
     assert rec["title"] == "Standup" and rec["attendees"] == ["asha@x.com"] and rec["names"] == {"0": "You"}
     assert not folder.exists()  # temporary tracks cleaned up
+
+
+def test_processing_shows_in_library_and_failed_jobs_can_retry(monkeypatch):
+    from notetaker import server
+    calls = {"n": 0}
+    real = server.transcribe_meeting
+    gate = threading.Event()
+
+    def flaky(audio, **kw):
+        calls["n"] += 1
+        gate.wait(5)  # hold the job so the Library can see it in progress
+        if calls["n"] == 1:
+            raise RuntimeError("model crashed")
+        return {"lang": "hi", "turns": [{"start": 0.0, "end": 1.0, "speaker": 0, "text": "फिर से"}]}
+    monkeypatch.setattr(server, "transcribe_meeting", flaky)
+    status, body = post_job(wav_bytes(seconds=2))
+    jid = body["job_id"]
+    for _ in range(40):  # appears right away as processing, first in the list
+        rows = get("/api/history")[1]
+        if rows and rows[0]["id"] == jid:
+            break
+        time.sleep(0.1)
+    assert rows[0]["id"] == jid and rows[0]["status"] == "processing"
+    assert get(f"/api/history/{jid}")[1]["status"] == "processing"
+    gate.set()
+    for _ in range(60):
+        rec = get(f"/api/history/{jid}")[1]
+        if rec.get("status") == "error":
+            break
+        time.sleep(0.2)
+    assert rec["status"] == "error" and "model crashed" in rec["error"] and rec["audio"]
+    assert any(r["id"] == jid and r["status"] == "error" for r in get("/api/history")[1])
+    status, _ = _post_json(f"/api/history/{jid}/retry", {})
+    assert status == 200
+    for _ in range(60):
+        rec = get(f"/api/history/{jid}")[1]
+        if rec.get("turns"):
+            break
+        time.sleep(0.2)
+    assert rec["turns"][0]["text"] == "फिर से" and "status" not in rec and calls["n"] == 2
+    status, _ = _post_json(f"/api/history/{jid}/retry", {})
+    assert status == 400  # finished recordings can't be retried
+    monkeypatch.setattr(server, "transcribe_meeting", real)

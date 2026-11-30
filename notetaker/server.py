@@ -99,7 +99,8 @@ def _worker(job_id: str, path: Path, lang: str, num_clusters: int, engine: str, 
             **(meta or {}),  # calendar event title + attendees, when recorded from an event
         }, path)
     except Exception as e:
-        _set(job_id, status="error", error=f"{type(e).__name__}: {e}")
+        _fail(job_id, e, path, {"kind": "single", "lang": lang, "num_clusters": num_clusters,
+                                "engine": engine, "mode": mode}, meta)
     finally:
         path.unlink(missing_ok=True)
 
@@ -126,6 +127,47 @@ def default_engine() -> tuple[str, str]:
     if _has_torch() and setup.flex_present():
         return "flex", os.environ.get("NOTETAKER_MODE", "mixed")
     return "int4", "native"
+
+
+# ---- jobs in progress / failed, shown in the Library ------------------------------------------
+
+STAGE_LABELS = {"queued": "Waiting", "loading": "Loading audio", "diarizing": "Telling speakers apart",
+                "transcribing": "Writing it down", "uploading": "Saving"}
+
+
+def _fail(job_id: str, err: Exception, audio: Path | None, params: dict, meta: dict | None) -> None:
+    """A failed job stays in the Library with its error, its audio and what's needed to Retry."""
+    msg = f"{type(err).__name__}: {err}"
+    _set(job_id, status="error", error=msg)
+    with LOCK:
+        job = dict(JOBS.get(job_id, {}))
+    meta = dict(meta or {})
+    history.save({"id": job_id, "ts": job.get("ts") or time.strftime("%Y-%m-%d %H:%M:%S"),
+                  "lang": params.get("lang"), "engine": params.get("engine"), "mode": params.get("mode"),
+                  "duration_s": job.get("duration_s"), "turn_count": 0, "preview": "", "turns": [],
+                  "status": "error", "error": msg, "retry": params,
+                  "source": meta.pop("source", job.get("source") or "meeting"), **meta},
+                 audio if audio is not None and audio.exists() else None)
+
+
+def _pending_rows() -> list[dict]:
+    """Recordings still being recorded (native meetings) or transcribed, newest first."""
+    rows = []
+    with LOCK:
+        jobs = {k: dict(v) for k, v in JOBS.items()}
+    for mid, m in MEETINGS.items():
+        if m["status"] in ("starting", "recording", "stopping") and mid not in jobs:
+            rows.append({"id": mid, "ts": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(m["started"])),
+                         "title": m["meta"].get("title"), "status": "recording", "source": "meeting",
+                         "stage": "Recording", "progress": 0, "duration_s": round(time.time() - m["started"]),
+                         "turn_count": 0, "preview": "", "lang": m["lang"]})
+    for jid, j in jobs.items():
+        if j["status"] in ("queued", "running"):
+            rows.append({"id": jid, "ts": j.get("ts", ""), "title": j.get("title"), "status": "processing",
+                         "source": j.get("source", "meeting"), "stage": STAGE_LABELS.get(j["stage"], "Working"),
+                         "progress": j.get("progress", 0), "duration_s": j.get("duration_s", 0),
+                         "turn_count": 0, "preview": "", "lang": j.get("lang")})
+    return sorted(rows, key=lambda r: r["ts"], reverse=True)
 
 
 # ---- meetings recorded natively by the app (browser audio + built-in mic) ----------------------
@@ -155,10 +197,18 @@ def _worker_tracks(job_id: str, folder: Path, lang: str, engine: str, mode: str,
             "turn_count": len(turns), "preview": turns[0]["text"][:80] if turns else "",
             "turns": turns, "names": {"0": "You"}, "source": "meeting", "capture": "app", **meta,
         }, mixed)
-    except Exception as e:
-        _set(job_id, status="error", error=f"{type(e).__name__}: {e}")
-    finally:
         shutil.rmtree(folder, ignore_errors=True)
+    except Exception as e:  # keep the tracks so Retry can redo it with "You" labels intact
+        mixed = None
+        try:
+            mic, _ = sf.read(folder / "mic.wav", dtype="float32")
+            others, _ = sf.read(folder / "others.wav", dtype="float32")
+            mixed = Path(tempfile.mkstemp(suffix=".wav")[1])
+            sf.write(mixed, np.clip(mic + others, -1, 1), SR)
+        except Exception:
+            pass
+        _fail(job_id, e, mixed, {"kind": "tracks", "folder": str(folder), "lang": lang,
+                                 "engine": engine, "mode": mode}, {**meta, "source": "meeting", "capture": "app"})
 
 
 @app.post("/api/meeting/start")
@@ -216,7 +266,10 @@ def meeting_event(mid: str, payload: dict = Body(...)) -> dict:
         engine, mode = default_engine()
         m["status"] = "processing"
         with LOCK:
-            JOBS[mid] = {"status": "queued", "stage": "queued", "progress": 0.0, "lang": m["lang"],
+            JOBS[mid] = {"ts": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(m["started"])),
+                         "title": m["meta"].get("title"), "source": "meeting",
+                         "duration_s": round(float(payload.get("seconds") or 0), 1),
+                         "status": "queued", "stage": "queued", "progress": 0.0, "lang": m["lang"],
                          "speakers": "auto", "engine": engine, "mode": mode, "result": None,
                          "error": None, "detected_lang": None}
         EXECUTOR.submit(_worker_tracks, mid, Path(m["folder"]), m["lang"], engine, mode, m["meta"])
@@ -322,7 +375,9 @@ async def create_job(file: UploadFile = File(...), lang: str = Form("hi"),
     sf.write(tmp, audio.mean(axis=1), SR)
     job_id = uuid.uuid4().hex[:12]
     with LOCK:
-        JOBS[job_id] = {"status": "queued", "stage": "queued", "progress": 0.0,
+        JOBS[job_id] = {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "title": title.strip()[:120] or None,
+                        "source": "meeting", "duration_s": round(len(audio) / SR, 1),
+                        "status": "queued", "stage": "queued", "progress": 0.0,
                         "lang": lang, "speakers": speakers, "engine": engine, "mode": mode,
                         "result": None, "error": None, "detected_lang": None}
     meta = {}
@@ -409,15 +464,54 @@ async def history_add(file: UploadFile = File(...), lang: str = Form("hi"),
 
 @app.get("/api/history")
 def history_list() -> list[dict]:
-    return history.listing()
+    """Saved recordings plus ones still recording/processing (shown first), so nothing seems lost."""
+    pending = _pending_rows()
+    busy = {r["id"] for r in pending}
+    return pending + [r for r in history.listing() if r["id"] not in busy]
 
 
 @app.get("/api/history/{rid}")
 def history_get(rid: str) -> dict:
+    for row in _pending_rows():  # still recording or being transcribed (also during a Retry)
+        if row["id"] == rid:
+            return {**row, "turns": []}
     record = history.get(rid)
     if record is None:
         raise HTTPException(404, "unknown recording")
     return record
+
+
+@app.post("/api/history/{rid}/retry")
+def history_retry(rid: str) -> dict:
+    """Re-run a failed transcription with its saved audio (both tracks for app-recorded meetings)."""
+    record = history.get(rid)
+    if record is None:
+        raise HTTPException(404, "unknown recording")
+    params = record.get("retry")
+    if record.get("status") != "error" or not params:
+        raise HTTPException(400, "only failed recordings can be retried")
+    engine, mode = params.get("engine") or default_engine()[0], params.get("mode") or "native"
+    if engine != "int4":
+        try:
+            _require_weights(engine)
+        except HTTPException:
+            engine, mode = default_engine()  # the engine it used isn't available any more
+    meta = {k: record[k] for k in ("title", "attendees") if record.get(k)}
+    with LOCK:
+        JOBS[rid] = {"ts": record.get("ts"), "title": record.get("title"), "source": record.get("source", "meeting"),
+                     "duration_s": record.get("duration_s"), "status": "queued", "stage": "queued", "progress": 0.0,
+                     "lang": params.get("lang"), "engine": engine, "mode": mode, "result": None,
+                     "error": None, "detected_lang": None}
+    if params.get("kind") == "tracks" and Path(params["folder"]).exists():
+        EXECUTOR.submit(_worker_tracks, rid, Path(params["folder"]), params.get("lang") or "hi", engine, mode, meta)
+    else:
+        if not record.get("audio"):
+            raise HTTPException(400, "this recording's audio wasn't kept, so it can't be retried")
+        tmp = Path(tempfile.mkstemp(suffix=".wav")[1])
+        tmp.write_bytes((history.HISTORY_DIR / record["audio"]).read_bytes())
+        EXECUTOR.submit(_worker, rid, tmp, params.get("lang") or "hi", params.get("num_clusters", -1), engine, mode,
+                        {**meta, **({"source": record["source"]} if record.get("source") else {})})
+    return {"id": rid, "status": "processing"}
 
 
 @app.patch("/api/history/{rid}")

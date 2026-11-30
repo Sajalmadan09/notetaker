@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type Row } from "../api";
-import { dayGroup, fmtDur, highlight } from "../ui";
+import { dayGroup, fmtDur, highlight, useToast } from "../ui";
+
+const busy = (r: Row) => r.status === "recording" || r.status === "processing";
 
 export default function Library() {
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -8,7 +10,20 @@ export default function Library() {
   const [q, setQ] = useState("");
   const [src, setSrc] = useState<"all" | "meeting" | "dictation">("all");
 
-  useEffect(() => { api.list().then(setRows).catch(e => setErr(e.message)); }, []);
+  const toast = useToast();
+  const load = () => api.list().then(setRows).catch(e => setErr(e.message));
+  useEffect(() => { load(); }, []);
+  // While something is recording or being transcribed, keep the list live.
+  const pending = (rows ?? []).some(busy);
+  useEffect(() => {
+    if (!pending) return;
+    const t = setInterval(load, 2500);
+    return () => clearInterval(t);
+  }, [pending]);
+  const retry = async (e: React.MouseEvent, id: string) => {
+    e.preventDefault();
+    try { await api.retry(id); toast("Trying again"); load(); } catch (x) { toast((x as Error).message); }
+  };
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (e.key === "/" && !/INPUT|TEXTAREA/.test((e.target as HTMLElement).tagName)) {
@@ -64,11 +79,20 @@ export default function Library() {
                 <span>{highlight(r.title || (dict ? "Voice note" : "Untitled meeting"), q)}</span>
                 <span className="meta">{r.ts.slice(11, 16)} · {fmtDur(r.duration_s || 0)}</span>
               </div>
-              <div className="p">{r.preview ? highlight(r.preview, q) : <span className="muted">No speech detected</span>}</div>
+              <div className="p">{r.status === "recording" ? <span className="muted">Recording now. It stops when the meeting ends.</span>
+                : r.status === "processing" ? <span className="muted">{r.stage || "Working"}… your notes will appear here in a moment.</span>
+                : r.status === "error" ? <span style={{ color: "var(--red)" }}>Transcription failed: {r.error}</span>
+                : r.preview ? highlight(r.preview, q) : <span className="muted">No speech detected</span>}</div>
+              {r.status === "processing" && <div className={`bar thin ${(r.progress || 0) < 0.03 ? "busy" : ""}`}>
+                <i style={{ width: `${Math.max(r.progress || 0, 0.04) * 100}%` }} /></div>}
               <div className="chips">
+                {r.status === "recording" && <span className="chip red">● Recording</span>}
+                {r.status === "processing" && <span className="chip">Writing notes{r.progress ? ` ${Math.round(r.progress * 100)}%` : "…"}</span>}
+                {r.status === "error" && <><span className="chip red">Failed</span>
+                  <button className="btn small" onClick={e => retry(e, r.id)}>Retry</button></>}
                 <span className="chip">{dict ? "Dictation" : "Meeting"}</span>
                 <span className="chip">{r.lang}</span>
-                {!dict && <span className="chip">{r.turn_count} turns</span>}
+                {!dict && !r.status && <span className="chip">{r.turn_count} turns</span>}
               </div>
             </a>
           </div>

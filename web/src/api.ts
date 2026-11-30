@@ -7,6 +7,7 @@ export type Summary = {
 export type Row = {
   id: string; ts: string; title?: string; lang: string; engine?: string; duration_s: number;
   turn_count: number; preview: string; audio?: string; source?: string; verdict?: string;
+  status?: "recording" | "processing" | "error"; stage?: string; progress?: number; error?: string;
 };
 export type Recording = Row & {
   mode?: string; turns: Turn[]; names?: Record<string, string>; summary?: Summary;
@@ -44,6 +45,7 @@ export const api = {
   get: (id: string) => call<Recording>(`/api/history/${id}`),
   patch: (id: string, body: Partial<{ title: string; names: Record<string, string>; summary: Summary }>) =>
     call<Recording>(`/api/history/${id}`, { method: "PATCH", json: body }),
+  retry: (id: string) => call<{ id: string; status: string }>(`/api/history/${id}/retry`, { method: "POST" }),
   remove: (id: string) => call<unknown>(`/api/history/${id}`, { method: "DELETE" }),
   summarize: (id: string) => call<Recording>(`/api/history/${id}/summarize`, { method: "POST" }),
   ask: (id: string, question: string, prior: { role: string; content: string }[]) =>

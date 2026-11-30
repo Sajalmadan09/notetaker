@@ -32,7 +32,7 @@ def listing(base: Path | None = None) -> list[dict]:
     if not base.exists():
         return []
     keys = ("id", "ts", "title", "lang", "engine", "duration_s", "turn_count", "preview",
-            "audio", "source", "verdict")
+            "audio", "source", "verdict", "status", "error")
     out = [{k: r.get(k) for k in keys}
            for r in (json.loads(p.read_text()) for p in base.glob("*.json"))]
     return sorted(out, key=lambda r: r["ts"] or "", reverse=True)  # ids are random; ts is chronological

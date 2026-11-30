@@ -283,3 +283,11 @@ code { font-family: var(--f-mono); font-size: .9em; background: var(--paper-2); 
 .toggle input:checked::after { left: 18px; background: var(--red-ink); }
 .toggle input:disabled { opacity: .4; }
 .toggle small { color: var(--ink-2); }
+
+/* ---- in-progress recordings ---- */
+.btn.small { padding: 2px 10px; font-size: 12px; box-shadow: 1px 1px 0 var(--ink); }
+.bar.thin { height: 8px; margin-top: 8px; max-width: 420px; }
+.pending { padding: 26px; display: grid; gap: 12px; justify-items: start; }
+.pending h3 { margin: 0; font: 600 22px var(--f-display); display: flex; gap: 10px; align-items: baseline; }
+.pending h3 .ja { color: var(--red); font-size: 14px; }
+.pending .bar { width: min(520px, 100%); }

@@ -21,6 +21,13 @@ export default function Meeting({ id, llm }: { id: string; llm: LLMSettings | nu
   const [playing, setPlaying] = useState(false);
 
   useEffect(() => { api.get(id).then(r => { setRec(r); if (!r.summary && !llm?.provider) setTab("transcript"); }).catch(e => setErr(e.message)); }, [id]);
+  // Still recording or being transcribed: follow along, then swap in the finished notes.
+  const inProgress = rec?.status === "recording" || rec?.status === "processing";
+  useEffect(() => {
+    if (!inProgress) return;
+    const t = setInterval(() => api.get(id).then(r => { setRec(r); if (!r.status && !r.summary && !llm?.provider) setTab("transcript"); }).catch(() => {}), 2000);
+    return () => clearInterval(t);
+  }, [inProgress, id]);
 
   const turns = rec?.turns ?? [];
   const dur = rec?.duration_s || turns.at(-1)?.end || 1;
@@ -36,6 +43,39 @@ export default function Meeting({ id, llm }: { id: string; llm: LLMSettings | nu
 
   if (err) return <div className="page"><div className="burst"><span className="ja">見つからない</span><p>{err}</p><a className="btn" href="#/">Back to Library</a></div></div>;
   if (!rec) return <div className="page"><div className="skel" style={{ height: 44, width: "60%", marginBottom: 16 }} /><div className="skel" style={{ height: 120 }} /></div>;
+  if (inProgress || rec.status === "error") {
+    const retry = async () => {
+      try { await api.retry(rec.id); setRec({ ...rec, status: "processing", stage: "Waiting", progress: 0 }); toast("Trying again"); }
+      catch (e) { toast((e as Error).message); }
+    };
+    return (
+      <div className="page">
+        <div className="topbar"><a className="btn ghost" href="#/"><Icon name="back" />Library</a></div>
+        <h1 className="mtitle">{rec.title || "Meeting"}</h1>
+        <div className="mmeta"><span>{rec.ts}</span>{rec.duration_s ? <span>{fmtDur(rec.duration_s)}</span> : null}</div>
+        {rec.status === "error" ? (
+          <div className="panel pending">
+            <h3>Transcription failed <span className="ja">失敗</span></h3>
+            <p className="muted" style={{ margin: 0 }}>{rec.error}</p>
+            <p style={{ margin: 0 }}>Your recording is saved. Try again, for example after switching engines in Settings.</p>
+            <button className="btn red" onClick={retry}>Retry</button>
+          </div>
+        ) : (
+          <div className="panel pending">
+            <h3>{rec.status === "recording" ? "Recording now" : "Your notes are being written"}
+              <span className="ja">{rec.status === "recording" ? "録音中" : "執筆中"}</span></h3>
+            <div className="jobline"><b>{rec.stage || "Working"}</b>
+              <span className="muted mono">{rec.progress ? `${Math.round(rec.progress * 100)}%` : ""}</span></div>
+            {rec.status === "processing" && <div className={`bar ${(rec.progress || 0) < 0.03 ? "busy" : ""}`}>
+              <i style={{ width: `${Math.max(rec.progress || 0, 0.04) * 100}%` }} /></div>}
+            <p className="muted" style={{ margin: 0 }}>{rec.status === "recording"
+              ? "It stops by itself when the meeting ends. This page updates on its own."
+              : "This page fills in by itself when it's done. You can leave and come back."}</p>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   const seek = (t: number) => { const a = aud.current; if (!a) return; a.currentTime = t; a.play(); };
   const save = async (patch: Parameters<typeof api.patch>[1], msg = "Saved") => {
