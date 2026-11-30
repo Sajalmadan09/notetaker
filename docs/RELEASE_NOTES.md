@@ -1,4 +1,4 @@
-# Kiroku 0.4.0 (preview)
+# Kiroku 0.5.0 (preview)
 
 Kiroku turns your meetings and voice into notes. It understands Hindi, English, Hinglish and
 23 more Indian languages, and it does the listening **on your Mac**. Your recordings never
@@ -14,14 +14,14 @@ leave your computer.
 
 ## 1. Install the app (5 minutes)
 
-1. Download **Kiroku-0.4.0-macOS-AppleSilicon.zip** below.
+1. Download **Kiroku-0.5.0-macOS-AppleSilicon.zip** below.
 2. Double-click it. A **Kiroku** app appears.
 3. Drag **Kiroku** into your **Applications** folder. If you had an older Kiroku, replace it.
 4. Open Kiroku. The first time, your Mac says it **can't verify the app** (this preview isn't
    registered with Apple yet). Click **Done**, then go to **System Settings → Privacy &
    Security**, scroll down and click **Open Anyway**.
 
-## 2. Allow three things (once per version)
+## 2. Allow three things (once)
 
 Your Mac will ask for these. Click **Allow** each time:
 
@@ -34,8 +34,8 @@ Your Mac will ask for these. Click **Allow** each time:
 
 Then quit Kiroku (click 🎙 in the menu bar → **Quit Kiroku**) and open it again.
 
-> Each new version of this preview asks again, because it isn't signed with an Apple
-> developer certificate yet. That goes away in a future version.
+> Coming from 0.4.0 or earlier? Allow them once more (if Kiroku is already listed, remove it
+> with **–** and add it again with **+**). From 0.5.0 on, updates keep these permissions.
 
 ## 3. Add the Chrome extension (for Google Meet)
 
@@ -56,8 +56,14 @@ on Kiroku in chrome://extensions. Don't remove it, so it remembers your settings
 - **In the notes, your own words are labelled "You"**; other people are Speaker 2, 3 and so
   on. Click a name to rename it.
 - **Record anything else:** open Kiroku and press the big red button, or **Upload audio**.
-- **Dictate anywhere:** hold **Option + Space**, speak, and let go. The text is typed where
-  your cursor is.
+- **Dictate anywhere:** click into any text box (Slack, WhatsApp, Claude, Notes…), then hold
+  **Option + Space** and speak, or click the little **Kiroku face** floating on your screen
+  (click again to stop). The text is typed right where your cursor is. If an app doesn't let
+  Kiroku type, the text is copied instead: press **⌘V**.
+- **The floating face** grows when you point at it, opens its mouth while listening and
+  sweats while it's writing. Drag it anywhere.
+- **Nothing disappears:** a recording shows up in the Library the moment it ends, with a
+  progress bar while the notes are written. If something fails, it stays there with **Retry**.
 - **Closing the window doesn't quit Kiroku.** Click **🎙** in the menu bar → **Open Kiroku**
   to bring it back, or **Quit Kiroku** to stop it.
 - **Tip:** wear headphones in meetings so other people's voices aren't picked up twice.
@@ -95,6 +101,16 @@ on Kiroku in chrome://extensions. Don't remove it, so it remembers your settings
 Drag Kiroku from Applications to the Bin, and remove the extension at chrome://extensions.
 To also delete your recordings, delete the **Kiroku** folder in your user folder →
 Library → Application Support.
+
+## What's new in 0.5.0
+
+- New app icon: the red Kiroku seal (記) on a manga paper tile.
+- Dictation types where your cursor is (Slack, WhatsApp, Claude…) from the hotkey or the new
+  floating chibi face, with a "Copied, press ⌘V" safety net.
+- Recordings and dictations appear in the Library immediately while they're being written;
+  failed ones keep their audio and can be retried.
+- Permissions now survive updates (no more re-allowing after every version).
+- The Chrome extension has the new seal icon.
 
 ## What's new in 0.4.0
 
