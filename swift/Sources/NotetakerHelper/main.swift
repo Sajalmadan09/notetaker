@@ -316,11 +316,24 @@ func postHistory(wav: Data, text: String, verdict: String, insertPath: String, a
     _ = sema.wait(timeout: .now() + 15)
 }
 
+/// The app with keyboard focus, i.e. where the text will be typed. Asks Accessibility, because
+/// NSWorkspace.frontmostApplication goes stale off the main thread (it named "Code" for Slack).
+func focusedAppName() -> String {
+    var app: CFTypeRef?
+    var pid: pid_t = 0
+    if AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &app) == .success,
+       let app, CFGetTypeID(app) == AXUIElementGetTypeID(), AXUIElementGetPid(app as! AXUIElement, &pid) == .success,
+       let name = NSRunningApplication(processIdentifier: pid)?.localizedName {
+        return name
+    }
+    return NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+}
+
 /// Returns a short message for the pill when the user needs to know something.
 @discardableResult
 func dictateOnce(recorder: Recorder) -> String? {
-    // The pill never takes focus, so the frontmost app is still where the text will go.
-    let targetApp = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+    // The pill never takes focus, so the focused app is still where the text will go.
+    let targetApp = focusedAppName()
     let samples = recorder.stop()
     guard samples.count >= 8000 else {
         trace(["event": "too_short", "samples": samples.count])

@@ -13,12 +13,15 @@ export default function Library() {
   const toast = useToast();
   const load = () => api.list().then(setRows).catch(e => setErr(e.message));
   useEffect(() => { load(); }, []);
-  // While something is recording or being transcribed, keep the list live.
+  // ponytail: re-reads every record file each poll; fine for hundreds, add a since-cursor if it lags.
+  // Keep the list live: fast while something is recording or being transcribed, slower otherwise
+  // (a dictation in Slack starts while this page sits idle), and at once when you come back.
   const pending = (rows ?? []).some(busy);
   useEffect(() => {
-    if (!pending) return;
-    const t = setInterval(load, 2500);
-    return () => clearInterval(t);
+    const t = setInterval(() => { if (!document.hidden) load(); }, pending ? 2000 : 5000);
+    const back = () => { if (!document.hidden) load(); };
+    addEventListener("focus", back); document.addEventListener("visibilitychange", back);
+    return () => { clearInterval(t); removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
   }, [pending]);
   const retry = async (e: React.MouseEvent, id: string) => {
     e.preventDefault();

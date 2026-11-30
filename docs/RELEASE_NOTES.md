@@ -1,4 +1,4 @@
-# Kiroku 0.5.3 (preview)
+# Kiroku 0.5.4 (preview)
 
 Kiroku turns your meetings and voice into notes. It understands Hindi, English, Hinglish and
 23 more Indian languages, and it does the listening **on your Mac**. Your recordings never
@@ -14,7 +14,7 @@ leave your computer.
 
 ## 1. Install the app (5 minutes)
 
-1. Download **Kiroku-0.5.3-macOS-AppleSilicon.zip** below.
+1. Download **Kiroku-0.5.4-macOS-AppleSilicon.zip** below.
 2. Double-click it. A **Kiroku** app appears.
 3. Drag **Kiroku** into your **Applications** folder. If you had an older Kiroku, replace it.
 4. Open Kiroku. The first time, your Mac says it **can't verify the app** (this preview isn't
@@ -101,6 +101,12 @@ on Kiroku in chrome://extensions. Don't remove it, so it remembers your settings
 Drag Kiroku from Applications to the Bin, and remove the extension at chrome://extensions.
 To also delete your recordings, delete the **Kiroku** folder in your user folder →
 Library → Application Support.
+
+## What's new in 0.5.4
+
+- The Library keeps itself up to date: dictations and meetings appear (and their progress
+  moves) without leaving the page, including when you switch back from Slack or another app.
+- Dictations now show the right app name (it could say "Code" for something typed into Slack).
 
 ## What's new in 0.5.3
 
