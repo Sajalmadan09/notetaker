@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 # --extra bench: torch + transformers for the code-mix (flex) engine; without it the app is int4-only
 uv run --extra bench pyinstaller --noconfirm --windowed --name Kiroku \
   --osx-bundle-identifier com.kiroku.app \
+  --icon notetaker/assets/Kiroku.icns \
   --add-data "NOTICE.md:." \
   --add-data "notetaker/static:notetaker/static" \
   --add-data "notetaker/assets:notetaker/assets" \
