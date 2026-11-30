@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0  # no floating major tag; Dependabot can bump it
+      - uses: astral-sh/setup-uv@v10.4.0  # setup-uv has no floating v10 tag, so pin the release
       - name: Python tests (model-dependent ones skip without downloaded weights)
         run: uv run pytest -q
       - name: Extension
