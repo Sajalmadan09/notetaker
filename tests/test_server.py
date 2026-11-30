@@ -413,3 +413,26 @@ def test_processing_shows_in_library_and_failed_jobs_can_retry(monkeypatch):
     status, _ = _post_json(f"/api/history/{jid}/retry", {})
     assert status == 400  # finished recordings can't be retried
     monkeypatch.setattr(server, "transcribe_meeting", real)
+
+
+def test_dictation_shows_processing_then_fills_in_same_row():
+    did = "abcdef012345"
+    assert _post_json("/api/dictation/start", {"id": did, "seconds": 3.2, "app": "Slack"})[0] == 200
+    row = next(r for r in get("/api/history")[1] if r["id"] == did)
+    assert row["status"] == "processing" and row["source"] == "dictation" and "Slack" in row["stage"]
+    boundary = "----notetakerboundary"
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
+            f"filename=\"d.wav\"\r\nContent-Type: audio/wav\r\n\r\n").encode() + wav_bytes(seconds=2) + b"\r\n"
+    for key, val in [("text", "Typed into Slack"), ("dictation_id", did)]:
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{val}\r\n").encode()
+    body += f"--{boundary}--\r\n".encode()
+    req = urllib.request.Request(BASE + "/api/history", data=body,
+                                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        assert json.loads(r.read())["id"] == did
+    rows = [r for r in get("/api/history")[1] if r["id"] == did]
+    assert len(rows) == 1 and not rows[0].get("status") and rows[0]["preview"] == "Typed into Slack"
+    other = "0123456789ab"  # nothing recognised: the placeholder goes away
+    _post_json("/api/dictation/start", {"id": other})
+    _post_json(f"/api/dictation/{other}/cancel", {})
+    assert all(r["id"] != other for r in get("/api/history")[1])

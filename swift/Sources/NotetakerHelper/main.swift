@@ -284,8 +284,18 @@ func cleanup(_ text: String, app: String) -> (text: String, ms: Int) {
     return result
 }
 
+/// Tell the app a dictation is being transcribed, so the Library shows it straight away.
+func postDictationEvent(_ path: String, _ body: [String: Any] = [:]) {
+    var r = URLRequest(url: URL(string: serverURL + path)!)
+    r.httpMethod = "POST"
+    r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    r.httpBody = try? JSONSerialization.data(withJSONObject: body)
+    r.timeoutInterval = 3
+    URLSession.shared.dataTask(with: r).resume()
+}
+
 func postHistory(wav: Data, text: String, verdict: String, insertPath: String, asrMs: Int,
-                 raw: String = "", app: String = "", cleanupMs: Int = 0) {
+                 raw: String = "", app: String = "", cleanupMs: Int = 0, dictationID: String = "") {
     let boundary = "----notetakerhist"
     var body = Data()
     body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"d.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8))
@@ -293,7 +303,7 @@ func postHistory(wav: Data, text: String, verdict: String, insertPath: String, a
     for (key, value) in [("lang", lang), ("text", text), ("verdict", verdict),
                          ("insert_path", insertPath), ("asr_ms", String(asrMs)),
                          ("source", "dictation"), ("raw", raw), ("app_name", app),
-                         ("cleanup_ms", String(cleanupMs))] {
+                         ("cleanup_ms", String(cleanupMs)), ("dictation_id", dictationID)] {
         body.append(Data("\r\n--\(boundary)\r\nContent-Disposition: form-data; name=\"\(key)\"\r\n\r\n\(value)".utf8))
     }
     body.append(Data("\r\n--\(boundary)--\r\n".utf8))
@@ -322,12 +332,15 @@ func dictateOnce(recorder: Recorder) -> String? {
         return nil
     }
     let wav = wavData(samples)
+    let dictationID = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(12))
+    postDictationEvent("/api/dictation/start", ["id": dictationID, "seconds": Double(samples.count) / 16000, "app": targetApp])
     let t0 = Date()
     let chunks = splitSamples(samples)
     let texts = chunks.compactMap { transcribe(wavData($0)) }.filter { !$0.isEmpty }
     let text = texts.joined(separator: " ")
     guard !text.isEmpty else {
         trace(["event": "asr_empty", "samples": samples.count, "chunks": chunks.count])
+        postDictationEvent("/api/dictation/\(dictationID)/cancel")
         return "No speech recognized"
     }
     let asrMs = Int(Date().timeIntervalSince(t0) * 1000)
@@ -336,7 +349,7 @@ func dictateOnce(recorder: Recorder) -> String? {
     trace(["event": "dictation", "asr_ms": asrMs, "cleanup_ms": cleanupMs, "app": targetApp,
            "insert_path": path, "verdict": verdict, "text": final, "raw": text])
     postHistory(wav: wav, text: final, verdict: verdict, insertPath: path, asrMs: asrMs,
-                raw: text, app: targetApp, cleanupMs: cleanupMs)
+                raw: text, app: targetApp, cleanupMs: cleanupMs, dictationID: dictationID)
     // Typing couldn't be confirmed (some apps hide their text from Accessibility, or Kiroku isn't
     // allowed yet): leave the text on the clipboard so it's never lost, and say so.
     guard verdict != "verified_before_after" else { return nil }

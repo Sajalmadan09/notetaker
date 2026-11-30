@@ -6,6 +6,7 @@ Everything stays on this machine; weights are read from the local HF cache only.
 from __future__ import annotations
 
 import io
+import re
 import os
 import tempfile
 import threading
@@ -150,9 +151,37 @@ def _fail(job_id: str, err: Exception, audio: Path | None, params: dict, meta: d
                  audio if audio is not None and audio.exists() else None)
 
 
+DICTATIONS: dict[str, dict] = {}  # announced by the helper when you stop speaking
+
+
+@app.post("/api/dictation/start")
+def dictation_start(payload: dict = Body(...)) -> dict:
+    """Helper: a dictation is being transcribed; show it in the Library until its text arrives."""
+    did = str(payload.get("id", ""))
+    if not re.fullmatch(r"[0-9a-f]{12}", did):
+        raise HTTPException(400, "bad id")
+    DICTATIONS[did] = {"started": time.time(), "duration_s": round(float(payload.get("seconds") or 0), 1),
+                       "app": str(payload.get("app", ""))[:80]}
+    return {"ok": True}
+
+
+@app.post("/api/dictation/{did}/cancel")
+def dictation_cancel(did: str) -> dict:
+    DICTATIONS.pop(did, None)  # nothing recognised, or the helper gave up
+    return {"ok": True}
+
+
 def _pending_rows() -> list[dict]:
     """Recordings still being recorded (native meetings) or transcribed, newest first."""
     rows = []
+    for did, d in list(DICTATIONS.items()):
+        if time.time() - d["started"] > 600:  # helper died mid-dictation: don't show it forever
+            DICTATIONS.pop(did, None)
+            continue
+        rows.append({"id": did, "ts": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(d["started"])),
+                     "title": None, "status": "processing", "source": "dictation",
+                     "stage": "Writing it down" + (f" for {d['app']}" if d["app"] else ""), "progress": 0,
+                     "duration_s": d["duration_s"], "turn_count": 0, "preview": "", "lang": None})
     with LOCK:
         jobs = {k: dict(v) for k, v in JOBS.items()}
     for mid, m in MEETINGS.items():
@@ -430,7 +459,7 @@ async def history_add(file: UploadFile = File(...), lang: str = Form("hi"),
                       text: str = Form(...), verdict: str = Form(""),
                       insert_path: str = Form(""), asr_ms: int = Form(0),
                       source: str = Form("dictation"), raw: str = Form(""), app_name: str = Form(""),
-                      cleanup_ms: int = Form(0)) -> dict:
+                      cleanup_ms: int = Form(0), dictation_id: str = Form("")) -> dict:
     """Ingest a dictation (or other single-utterance recording) from the helper."""
     data = await file.read()
     try:
@@ -440,7 +469,9 @@ async def history_add(file: UploadFile = File(...), lang: str = Form("hi"),
     if sr != SR:
         raise HTTPException(400, f"expected {SR} Hz WAV, got {sr} Hz")
     duration = round(len(audio) / SR, 1)
-    rid = uuid.uuid4().hex[:12]
+    # Same id as the "processing" placeholder the helper announced, so it fills in where it was.
+    rid = dictation_id if re.fullmatch(r"[0-9a-f]{12}", dictation_id) else uuid.uuid4().hex[:12]
+    DICTATIONS.pop(rid, None)
     tmp = Path(tempfile.mkstemp(suffix=".wav")[1])
     sf.write(tmp, audio.mean(axis=1), SR)
     history.save({
