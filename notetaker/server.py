@@ -86,8 +86,6 @@ def _worker(job_id: str, path: Path, lang: str, num_clusters: int, engine: str, 
                                  progress=progress, mode=mode,
                                  asr=ENGINES[engine], lid=ASR,
                                  diarizer=DIARIZER)
-        _set(job_id, status="done", stage="done", progress=1.0,
-             result=doc["turns"], detected_lang=doc["lang"])
         history.save({
             "id": job_id,
             "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -99,6 +97,9 @@ def _worker(job_id: str, path: Path, lang: str, num_clusters: int, engine: str, 
             "turns": doc["turns"],
             **(meta or {}),  # calendar event title + attendees, when recorded from an event
         }, path)
+        # Only after the save: clients open the recording as soon as they see "done".
+        _set(job_id, status="done", stage="done", progress=1.0,
+             result=doc["turns"], detected_lang=doc["lang"])
     except Exception as e:
         _fail(job_id, e, path, {"kind": "single", "lang": lang, "num_clusters": num_clusters,
                                 "engine": engine, "mode": mode}, meta)
@@ -217,7 +218,6 @@ def _worker_tracks(job_id: str, folder: Path, lang: str, engine: str, mode: str,
         doc = transcribe_two_tracks(mic, others, lang=lang, mode=mode, progress=progress,
                                     asr=ENGINES[engine], diarizer=DIARIZER, lid=ASR)
         turns = [{k: v for k, v in t.items() if k != "track"} for t in doc["turns"]]
-        _set(job_id, status="done", stage="done", progress=1.0, result=turns, detected_lang=doc["lang"])
         mixed = Path(tempfile.mkstemp(suffix=".wav")[1])  # one file for playback
         sf.write(mixed, np.clip(mic + others, -1, 1), SR)
         history.save({
@@ -226,6 +226,7 @@ def _worker_tracks(job_id: str, folder: Path, lang: str, engine: str, mode: str,
             "turn_count": len(turns), "preview": turns[0]["text"][:80] if turns else "",
             "turns": turns, "names": {"0": "You"}, "source": "meeting", "capture": "app", **meta,
         }, mixed)
+        _set(job_id, status="done", stage="done", progress=1.0, result=turns, detected_lang=doc["lang"])  # after the save
         shutil.rmtree(folder, ignore_errors=True)
     except Exception as e:  # keep the tracks so Retry can redo it with "You" labels intact
         mixed = None
@@ -471,7 +472,6 @@ async def history_add(file: UploadFile = File(...), lang: str = Form("hi"),
     duration = round(len(audio) / SR, 1)
     # Same id as the "processing" placeholder the helper announced, so it fills in where it was.
     rid = dictation_id if re.fullmatch(r"[0-9a-f]{12}", dictation_id) else uuid.uuid4().hex[:12]
-    DICTATIONS.pop(rid, None)
     tmp = Path(tempfile.mkstemp(suffix=".wav")[1])
     sf.write(tmp, audio.mean(axis=1), SR)
     history.save({
@@ -490,6 +490,7 @@ async def history_add(file: UploadFile = File(...), lang: str = Form("hi"),
         **({"app": app_name} if app_name else {}),
         "turns": [{"start": 0.0, "end": duration, "speaker": 0, "text": text}],
     }, tmp)
+    DICTATIONS.pop(rid, None)  # after the save, so the Library row never blinks out
     return {"id": rid}
 
 
@@ -528,16 +529,17 @@ def history_retry(rid: str) -> dict:
         except HTTPException:
             engine, mode = default_engine()  # the engine it used isn't available any more
     meta = {k: record[k] for k in ("title", "attendees") if record.get(k)}
+    tracks = params.get("kind") == "tracks" and Path(params["folder"]).exists()
+    if not tracks and not record.get("audio"):  # check before JOBS, or it shows "processing" forever
+        raise HTTPException(400, "this recording's audio wasn't kept, so it can't be retried")
     with LOCK:
         JOBS[rid] = {"ts": record.get("ts"), "title": record.get("title"), "source": record.get("source", "meeting"),
                      "duration_s": record.get("duration_s"), "status": "queued", "stage": "queued", "progress": 0.0,
                      "lang": params.get("lang"), "engine": engine, "mode": mode, "result": None,
                      "error": None, "detected_lang": None}
-    if params.get("kind") == "tracks" and Path(params["folder"]).exists():
+    if tracks:
         EXECUTOR.submit(_worker_tracks, rid, Path(params["folder"]), params.get("lang") or "hi", engine, mode, meta)
     else:
-        if not record.get("audio"):
-            raise HTTPException(400, "this recording's audio wasn't kept, so it can't be retried")
         tmp = Path(tempfile.mkstemp(suffix=".wav")[1])
         tmp.write_bytes((history.HISTORY_DIR / record["audio"]).read_bytes())
         EXECUTOR.submit(_worker, rid, tmp, params.get("lang") or "hi", params.get("num_clusters", -1), engine, mode,

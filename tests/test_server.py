@@ -436,3 +436,43 @@ def test_dictation_shows_processing_then_fills_in_same_row():
     _post_json("/api/dictation/start", {"id": other})
     _post_json(f"/api/dictation/{other}/cancel", {})
     assert all(r["id"] != other for r in get("/api/history")[1])
+
+
+def test_done_only_after_the_recording_is_saved(monkeypatch, tmp_path):
+    """Clients open a recording the moment its job says "done", so it must already be on disk."""
+    from notetaker import history, server
+    seen = []
+    real_save = history.save
+
+    def save(record, audio):
+        seen.append(server.JOBS[record["id"]]["status"])
+        return real_save(record, audio)
+    monkeypatch.setattr(server.history, "save", save)
+    doc = {"lang": "hi", "turns": [{"start": 0.0, "end": 1.0, "speaker": 0, "text": "ठीक है", "track": "mic"}]}
+    monkeypatch.setattr(server, "transcribe_meeting", lambda audio, **kw: doc)
+    monkeypatch.setattr(server, "transcribe_two_tracks", lambda mic, others, **kw: doc)
+    silence = np.zeros(16000, dtype=np.float32)
+
+    wav = tmp_path / "a.wav"
+    sf.write(wav, silence, 16000)
+    folder = tmp_path / "tracks"
+    folder.mkdir()
+    sf.write(folder / "mic.wav", silence, 16000)
+    sf.write(folder / "others.wav", silence, 16000)
+    for jid, run in [("done00000001", lambda j: server._worker(j, wav, "hi", -1, "int4", "native")),
+                     ("done00000002", lambda j: server._worker_tracks(j, folder, "hi", "int4", "native", {}))]:
+        server.JOBS[jid] = {"status": "queued", "stage": "queued", "progress": 0.0, "result": None}
+        run(jid)
+        assert server.JOBS[jid]["status"] == "done"
+        assert seen[-1] == "running"  # not "done" yet while saving
+        assert get(f"/api/history/{jid}")[1]["turns"][0]["text"] == "ठीक है"
+
+
+def test_retry_without_audio_leaves_no_stuck_job():
+    from notetaker import history, server
+    rid = "noaudio00001"
+    history.save({"id": rid, "ts": "2026-11-30 10:00:00", "turns": [], "status": "error", "error": "x",
+                  "retry": {"kind": "single", "lang": "hi", "engine": "int4"}}, None)
+    assert _post_json(f"/api/history/{rid}/retry", {})[0] == 400
+    assert rid not in server.JOBS
+    assert get(f"/api/history/{rid}")[1]["status"] == "error"  # not shown as "processing" forever
